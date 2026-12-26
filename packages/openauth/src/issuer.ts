@@ -820,7 +820,9 @@ export function issuer<
           }
           pkce?: AuthorizationState["pkce"]
         }>(storage, key)
-        if (!payload) {
+        // The code belongs to the request that deletes it, so two exchanges racing with one code
+        // can't both get tokens (RFC 6749 4.1.2)
+        if (!payload || (await Storage.remove(storage, key)) === false) {
           return c.json(
             {
               error: "invalid_grant",
@@ -829,7 +831,6 @@ export function issuer<
             400,
           )
         }
-        await Storage.remove(storage, key)
         if (payload.redirectURI !== form.get("redirect_uri")) {
           return c.json(
             {
