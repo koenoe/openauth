@@ -187,7 +187,6 @@ export type Prettify<T> = {
 import {
   MissingParameterError,
   OauthError,
-  UnauthorizedClientError,
   UnknownStateError,
 } from "./error.js"
 import { compactDecrypt, CompactEncrypt, SignJWT } from "jose"
@@ -1032,35 +1031,38 @@ export function issuer<
             }
           : undefined,
     } as AuthorizationState
-    c.set("authorization", authorization)
 
     if (!redirect_uri) {
       return c.text("Missing redirect_uri", { status: 400 })
     }
 
+    // Before anything is stored: an error is sent to the redirect_uri, so a client that isn't
+    // allowed gets a plain 400 here and never a redirect to an address nobody checked
+    const allowed =
+      client_id &&
+      (await Promise.resolve(
+        allow()(
+          { clientID: client_id, redirectURI: redirect_uri, audience },
+          c.req.raw,
+        ),
+      ).catch(() => false))
+    if (!allowed) return c.text("Unauthorized client", { status: 400 })
+
+    // The provider becomes the redirect `/${provider}/authorize`, so `/evil.example` would send the
+    // browser to `//evil.example/authorize`
+    if (provider && !Object.hasOwn(input.providers, provider))
+      return c.text("Unknown provider", { status: 400 })
+
+    c.set("authorization", authorization)
+
     if (!response_type) {
       throw new MissingParameterError("response_type")
-    }
-
-    if (!client_id) {
-      throw new MissingParameterError("client_id")
     }
 
     if (input.start) {
       await input.start(c.req.raw)
     }
 
-    if (
-      !(await allow()(
-        {
-          clientID: client_id,
-          redirectURI: redirect_uri,
-          audience,
-        },
-        c.req.raw,
-      ))
-    )
-      throw new UnauthorizedClientError(client_id, redirect_uri)
     await auth.set(c, "authorization", 60 * 60 * 24, authorization)
     if (provider) return c.redirect(`/${provider}/authorize`)
     const providers = Object.keys(input.providers)
@@ -1089,7 +1091,11 @@ export function issuer<
     const oauth =
       err instanceof OauthError
         ? err
-        : new OauthError("server_error", err.message)
+        : // The description ends up in the address, so a message from inside stays in the log above
+          new OauthError(
+            "server_error",
+            "Something went wrong, please try again",
+          )
     url.searchParams.set("error", oauth.error)
     url.searchParams.set("error_description", oauth.description)
     return c.redirect(url.toString())
