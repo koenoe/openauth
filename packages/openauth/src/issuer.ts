@@ -395,6 +395,8 @@ export interface IssuerInput<
    * Called every time a client refreshes its tokens, with the properties the subject signed in with.
    * What it returns (if anything) replaces them in the new access token and in the next refresh
    * token. Use it when something about the user can change while they're signed in, like a role.
+   * Throw an `OauthError` to refuse: the client gets its error and description, and no new tokens. Any
+   * other error leaves the sign-in as it was, so the client can try again.
    *
    * ```ts
    * {
@@ -973,6 +975,30 @@ export function issuer<
             400,
           )
         }
+        if (
+          ttlRefreshReuse > 0 &&
+          payload.timeUsed &&
+          Date.now() > payload.timeUsed + ttlRefreshReuse * 1000
+        ) {
+          // token was reused past the allowed interval
+          await auth.invalidate(subject)
+          return c.json(
+            {
+              error: "invalid_grant",
+              error_description: "Refresh token has been used or expired",
+            },
+            400,
+          )
+        }
+        // Before the token counts as used, so a hook that fails doesn't end the sign-in
+        if (input.refresh) {
+          const properties = await input.refresh({
+            type: payload.type,
+            properties: payload.properties,
+            clientID: payload.clientID,
+          })
+          if (properties) payload.properties = properties
+        }
         const generateRefreshToken = !payload.timeUsed
         if (ttlRefreshReuse <= 0) {
           // no reuse interval, remove the refresh token immediately
@@ -985,24 +1011,6 @@ export function issuer<
             payload,
             ttlRefreshReuse + ttlRefreshRetention,
           )
-        } else if (Date.now() > payload.timeUsed + ttlRefreshReuse * 1000) {
-          // token was reused past the allowed interval
-          await auth.invalidate(subject)
-          return c.json(
-            {
-              error: "invalid_grant",
-              error_description: "Refresh token has been used or expired",
-            },
-            400,
-          )
-        }
-        if (input.refresh) {
-          const properties = await input.refresh({
-            type: payload.type,
-            properties: payload.properties,
-            clientID: payload.clientID,
-          })
-          if (properties) payload.properties = properties
         }
         const tokens = await generateTokens(c, payload, {
           generateRefreshToken,
@@ -1184,16 +1192,23 @@ export function issuer<
     if (err instanceof UnknownStateError) {
       return auth.forward(c, await error(err, c.req.raw))
     }
-    const authorization = await getAuthorization(c)
-    const url = new URL(authorization.redirect_uri)
     const oauth =
       err instanceof OauthError
         ? err
-        : // The description ends up in the address, so a message from inside stays in the log above
+        : // The client sees the description, so a message from inside stays in the log above
           new OauthError(
             "server_error",
             "Something went wrong, please try again",
           )
+    // A client asks for tokens without a browser: it gets the reason itself, not a redirect
+    if (c.req.path.endsWith("/token")) {
+      return c.json(
+        { error: oauth.error, error_description: oauth.description },
+        oauth.error === "server_error" ? 500 : 400,
+      )
+    }
+    const authorization = await getAuthorization(c)
+    const url = new URL(authorization.redirect_uri)
     url.searchParams.set("error", oauth.error)
     url.searchParams.set("error_description", oauth.description)
     return c.redirect(url.toString())

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test"
 import { decodeJwt } from "jose"
 import { object, string } from "valibot"
 import { createClient } from "../src/client.js"
+import { OauthError } from "../src/error.js"
 import { issuer } from "../src/issuer.js"
 import { Provider } from "../src/provider/provider.js"
 import { MemoryStorage } from "../src/storage/memory.js"
@@ -132,6 +133,40 @@ test("a changed role is in the next access token, and stays", async () => {
   role = undefined
   const last = await (await refresh(next.refresh_token)).json()
   expect(roleOf(last.access_token)).toBe("new")
+})
+
+test("a refresh hook can refuse, and the client hears why", async () => {
+  const { signIn, refresh } = setup({
+    refresh: async () => {
+      throw new OauthError("access_denied", "This account is blocked")
+    },
+  } as any)
+  const tokens = await signIn()
+  const refused = await refresh(tokens.refresh_token)
+  expect(refused.status).toBe(400)
+  expect(await refused.json()).toEqual({
+    error: "access_denied",
+    error_description: "This account is blocked",
+  })
+})
+
+test("a refresh hook that fails leaves the sign-in as it was", async () => {
+  let down = true
+  const { signIn, refresh } = setup({
+    refresh: async () => {
+      if (down) throw new Error("the database is away")
+    },
+  } as any)
+  const tokens = await signIn()
+  const failed = await refresh(tokens.refresh_token)
+  expect(failed.status).toBe(500)
+  expect(await failed.json()).toEqual({
+    error: "server_error",
+    error_description: "Something went wrong, please try again",
+  })
+  down = false
+  setSystemTime(new Date("2024-01-01T13:00:00Z"))
+  expect((await refresh(tokens.refresh_token)).status).toBe(200)
 })
 
 test("signing out ends the sign-in, also with a token that was already replaced", async () => {
