@@ -105,7 +105,7 @@
  *   </TabItem>
  *   <TabItem label="Lambda">
  *   ```ts title="issuer.ts"
- *   import { handle } from "hono/aws-lambda"
+ *   import { handle } from "@hono/aws-lambda"
  *
  *   export const handler = handle(app)
  *   ```
@@ -127,7 +127,7 @@
 import { Provider, ProviderOptions } from "./provider/provider.js"
 import { SubjectPayload, SubjectSchema } from "./subject.js"
 import { Hono } from "hono/tiny"
-import { handle as awsHandle } from "hono/aws-lambda"
+import { handle as awsHandle } from "@hono/aws-lambda"
 import { Context } from "hono"
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 

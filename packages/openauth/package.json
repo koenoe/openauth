@@ -12,7 +12,7 @@
     "@tsconfig/node22": "22.0.0",
     "@types/node": "22.10.1",
     "arctic": "2.2.2",
-    "hono": "4.6.9",
+    "hono": "5.0.5",
     "typescript": "5.6.3",
     "valibot": "1.0.0-beta.15"
   },
@@ -32,9 +32,10 @@
   },
   "peerDependencies": {
     "arctic": "^2.2.2",
-    "hono": "^4.0.0"
+    "hono": "^4.13.9 || ^5.0.0"
   },
   "dependencies": {
+    "@hono/aws-lambda": "1.0.3",
     "@standard-schema/spec": "1.0.0-beta.3",
     "aws4fetch": "1.0.20",
     "jose": "5.9.6"

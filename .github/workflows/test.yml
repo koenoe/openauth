@@ -2,13 +2,17 @@ name: test
 
 on:
   push:
-    branches: [master]
+    branches: [master, koenoe]
   pull_request:
   workflow_dispatch:
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The oldest and the newest Hono the package says it works with
+        hono: [4.13.9, 5]
 
     steps:
       - uses: actions/checkout@v4
@@ -16,4 +20,5 @@ jobs:
         with:
           bun-version: latest
       - run: bun install
+      - run: cd packages/openauth && bun add --dev hono@${{ matrix.hono }}
       - run: cd packages/openauth && bun test

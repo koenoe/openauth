@@ -1,5 +1,5 @@
 import { issuer } from "@openauthjs/openauth"
-import { handle } from "hono/aws-lambda"
+import { handle } from "@hono/aws-lambda"
 import { subjects } from "../../subjects.js"
 import { PasswordUI } from "@openauthjs/openauth/ui/password"
 import { PasswordProvider } from "@openauthjs/openauth/provider/password"

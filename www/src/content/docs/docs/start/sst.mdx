@@ -54,7 +54,7 @@ mkdir auth
 Add our OpenAuth server to a `auth/index.ts` file.
 
 ```ts title="auth/index.ts"
-import { handle } from "hono/aws-lambda"
+import { handle } from "@hono/aws-lambda"
 import { issuer } from "@openauthjs/openauth"
 import { CodeUI } from "@openauthjs/openauth/ui/code"
 import { CodeProvider } from "@openauthjs/openauth/provider/code"
@@ -114,7 +114,7 @@ export const subjects = createSubjects({
 Let's install our dependencies.
 
 ```bash
-npm install @openauthjs/openauth valibot hono
+npm install @openauthjs/openauth valibot hono @hono/aws-lambda
 ```
 
 ---
