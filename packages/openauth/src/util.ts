@@ -52,6 +52,14 @@ export function lazy<T>(fn: () => T): () => T {
   return () => {
     if (value === undefined) {
       value = fn()
+      // Forget a promise that failed, so the next call tries again. Otherwise one failed key read
+      // breaks every later request for as long as the server runs
+      if (value instanceof Promise) {
+        const failed = value
+        failed.catch(() => {
+          if (value === failed) value = undefined
+        })
+      }
     }
     return value
   }
