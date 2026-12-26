@@ -1035,6 +1035,43 @@ export function issuer<
     },
   )
 
+  // Signing out: a refresh token is taken back (after RFC 7009). The token itself is the proof, and
+  // one that isn't known is ignored. Errors are answered here, because onError expects a sign-in
+  app.post(
+    "/revoke",
+    cors({
+      origin: "*",
+      allowHeaders: ["*"],
+      allowMethods: ["POST"],
+      credentials: false,
+    }),
+    async (c) => {
+      const token = (await c.req.parseBody().catch(() => undefined))?.token
+      if (typeof token !== "string") return c.body(null, 400)
+      const splits = token.split(":")
+      const value = splits.pop()
+      const subject = splits.join(":")
+      if (subject && value) {
+        try {
+          // A token that was already replaced also takes its successors, so signing out with an
+          // older one leaves nothing that works. Other sign-ins of the subject are untouched
+          let next: string | undefined = value
+          for (let hop = 0; next && hop < 10; hop++) {
+            const key: string[] = ["oauth:refresh", subject, next]
+            const payload: { nextToken?: string; timeUsed?: number } | null =
+              await Storage.get(storage, key)
+            await Storage.remove(storage, key)
+            next = payload?.timeUsed ? payload.nextToken : undefined
+          }
+        } catch (err) {
+          console.error(err)
+          return c.body(null, 503)
+        }
+      }
+      return c.body(null, 200)
+    },
+  )
+
   app.get("/authorize", async (c) => {
     const provider = c.req.query("provider")
     const response_type = c.req.query("response_type")
