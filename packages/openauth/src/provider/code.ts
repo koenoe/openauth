@@ -394,12 +394,11 @@ export function CodeProvider<
           // Only the request that deletes the code signs in
           if ((await Storage.remove(storage, key)) === false)
             return fail("code_expired")
-          // The claim's other codes go too. Scanned keys are already joined, so they go straight to
-          // the adapter: Storage.remove would strip the separator
+          // The claim's other codes go too
           const others: string[][] = []
           for await (const [other] of Storage.scan(storage, ["oauth:otp", id]))
             others.push(other)
-          for (const other of others) await storage.remove(other)
+          for (const other of others) await Storage.remove(storage, other)
           await ctx.unset(c, "provider")
           return ctx.forward(
             c,

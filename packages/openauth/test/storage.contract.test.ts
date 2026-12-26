@@ -48,6 +48,14 @@ describe.each(adapters)("%s", (_name, open) => {
     expect(found).toEqual([{ n: 1 }, { n: 2 }])
   })
 
+  test("what a scan finds can be deleted by the key it gives", async () => {
+    const prefix = key("scanned")
+    await Storage.set(storage, [...prefix, "a"], { n: 1 }, 60)
+    const found = await Array.fromAsync(Storage.scan(storage, prefix))
+    for (const [k] of found) await Storage.remove(storage, k)
+    expect(await Storage.get(storage, [...prefix, "a"])).toBeFalsy()
+  })
+
   test("of ten that delete one item, one is told it did", async () => {
     const k = key("d", "once")
     await Storage.set(storage, k, { code: "1" }, 60)

@@ -184,6 +184,27 @@ test("signing out ends the sign-in, also with a token that was already replaced"
   expect((await post("/revoke", { token: "unknown" })).status).toBe(200)
 })
 
+test("signing out ends the sign-in, however often somebody else refreshed it", async () => {
+  const { signIn, refresh, post } = setup()
+  const { refresh_token } = await signIn()
+  let copy = refresh_token
+  for (let i = 0; i < 25; i++)
+    copy = (await (await refresh(copy)).json()).refresh_token
+  await post("/revoke", { token: refresh_token })
+  expect((await refresh(copy)).status).toBe(400)
+})
+
+test("an old token that comes back ends its own sign-in, and no other", async () => {
+  const { signIn, refresh } = setup({ ttl: { reuse: 60, retention: 3600 } })
+  const { refresh_token } = await signIn()
+  const other = await signIn()
+  const next = await (await refresh(refresh_token)).json()
+  setSystemTime(new Date("2024-01-01T12:30:00Z"))
+  expect((await refresh(refresh_token)).status).toBe(400)
+  expect((await refresh(next.refresh_token)).status).toBe(400)
+  expect((await refresh(other.refresh_token)).status).toBe(200)
+})
+
 test("extra claims are signed into the access token and can't replace its own", async () => {
   const { auth, signIn } = setup({
     claims: async ({ subject, expires, clientID }: any) => ({

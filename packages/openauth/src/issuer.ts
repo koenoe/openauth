@@ -697,6 +697,7 @@ export function issuer<
       }
       timeUsed?: number
       nextToken?: string
+      session?: string
     },
     opts?: {
       generateRefreshToken?: boolean
@@ -713,6 +714,7 @@ export function issuer<
       const refreshValue = {
         ...value,
         nextToken: crypto.randomUUID(),
+        session: value.session ?? crypto.randomUUID(),
       }
       delete refreshValue.timeUsed
       await Storage.set(
@@ -756,6 +758,16 @@ export function issuer<
       refresh: [value.subject, refreshToken].join(":"),
     }
   }
+
+  // Every refresh token of one sign-in carries the same session. Ending it stops all of them, however
+  // often they were refreshed and by whom. Other sign-ins of the subject are untouched
+  const endedKey = (subject: string, session: string) => [
+    "oauth:ended",
+    subject,
+    session,
+  ]
+  const endSession = (subject: string, session: string, ttl: number) =>
+    Storage.set(storage, endedKey(subject, session), {}, ttl)
 
   async function decrypt(value: string) {
     return JSON.parse(
@@ -965,8 +977,13 @@ export function issuer<
           }
           nextToken: string
           timeUsed?: number
+          session?: string
         }>(storage, key)
-        if (!payload) {
+        if (
+          !payload ||
+          (payload.session &&
+            (await Storage.get(storage, endedKey(subject, payload.session))))
+        ) {
           return c.json(
             {
               error: "invalid_grant",
@@ -980,8 +997,10 @@ export function issuer<
           payload.timeUsed &&
           Date.now() > payload.timeUsed + ttlRefreshReuse * 1000
         ) {
-          // token was reused past the allowed interval
-          await auth.invalidate(subject)
+          // token was reused past the allowed interval: two parties have it, and only one should
+          if (payload.session)
+            await endSession(subject, payload.session, payload.ttl.refresh)
+          else await auth.invalidate(subject)
           return c.json(
             {
               error: "invalid_grant",
@@ -1095,16 +1114,14 @@ export function issuer<
       const subject = splits.join(":")
       if (subject && value) {
         try {
-          // A token that was already replaced also takes its successors, so signing out with an
-          // older one leaves nothing that works. Other sign-ins of the subject are untouched
-          let next: string | undefined = value
-          for (let hop = 0; next && hop < 10; hop++) {
-            const key: string[] = ["oauth:refresh", subject, next]
-            const payload: { nextToken?: string; timeUsed?: number } | null =
-              await Storage.get(storage, key)
-            await Storage.remove(storage, key)
-            next = payload?.timeUsed ? payload.nextToken : undefined
-          }
+          const key = ["oauth:refresh", subject, value]
+          const payload = await Storage.get<{
+            session?: string
+            ttl: { refresh: number }
+          }>(storage, key)
+          if (payload?.session)
+            await endSession(subject, payload.session, payload.ttl.refresh)
+          await Storage.remove(storage, key)
         } catch (err) {
           console.error(err)
           return c.body(null, 503)
