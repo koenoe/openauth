@@ -373,6 +373,25 @@ export interface IssuerInput<
    */
   start?(req: Request): Promise<void>
   /**
+   * Extra claims for every access token, signed along with the rest. Use it for something that has to
+   * be checked where the keys of this server can't be read, like a short signature for an edge
+   * function.
+   *
+   * ```ts
+   * {
+   *   claims: async ({ subject, expires }) => ({ edge: await sign(`${subject}.${expires}`) })
+   * }
+   * ```
+   */
+  claims?(input: {
+    type: string
+    properties: Record<string, unknown>
+    subject: string
+    clientID: string
+    /** When the token expires, in seconds since 1970. */
+    expires: number
+  }): Promise<Record<string, unknown>>
+  /**
    * Called every time a client refreshes its tokens, with the properties the subject signed in with.
    * What it returns (if anything) replaces them in the new access token and in the next refresh
    * token. Use it when something about the user can change while they're signed in, like a role.
@@ -702,8 +721,17 @@ export function issuer<
       )
     }
     const accessTimeUsed = Math.floor((value.timeUsed ?? Date.now()) / 1000)
+    const expires = Math.floor(accessTimeUsed + value.ttl.access)
+    const claims = await input.claims?.({
+      type: value.type,
+      properties: value.properties,
+      subject: value.subject,
+      clientID: value.clientID,
+      expires,
+    })
     return {
       access: await new SignJWT({
+        ...claims,
         mode: "access",
         type: value.type,
         properties: value.properties,
@@ -711,7 +739,7 @@ export function issuer<
         iss: issuer(ctx),
         sub: value.subject,
       })
-        .setExpirationTime(Math.floor(accessTimeUsed + value.ttl.access))
+        .setExpirationTime(expires)
         .setProtectedHeader(
           await signingKey().then((k) => ({
             alg: k.alg,
