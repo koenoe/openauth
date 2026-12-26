@@ -752,6 +752,12 @@ export function issuer<
     const route = new Hono<any>()
     route.use(async (c, next) => {
       c.set("provider", name)
+      // Which client this sign-in is for, for the provider's own hooks (the code provider's fixedCode)
+      const authorization = await auth.get<AuthorizationState | undefined>(
+        c,
+        "authorization",
+      )
+      c.set("clientID", authorization?.client_id)
       await next()
     })
     value.init(route, {
