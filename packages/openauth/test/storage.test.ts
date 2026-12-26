@@ -68,7 +68,7 @@ describe("remove", () => {
   })
 
   test("missing", async () => {
-    expect(storage.remove(["nonexistent"])).resolves.toBeUndefined()
+    expect(await storage.remove(["nonexistent"])).toBe(false)
   })
 })
 

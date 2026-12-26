@@ -98,6 +98,12 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
     })
 
     if (!response.ok) {
+      // A condition that isn't met is an expected outcome of incr and count
+      const error = (await response.json().catch(() => undefined)) as
+        | { __type?: string }
+        | undefined
+      if (error?.__type?.endsWith("#ConditionalCheckFailedException"))
+        return null
       throw new Error(`DynamoDB request failed: ${response.statusText}`)
     }
 
@@ -109,6 +115,8 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
       const { pk: keyPk, sk: keySk } = parseKey(key)
       const params = {
         TableName: tableName,
+        // Every read is strongly consistent: a code has to be readable right after it was sent
+        ConsistentRead: true,
         Key: {
           [pk]: { S: keyPk },
           [sk]: { S: keySk },
@@ -148,9 +156,55 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
           [pk]: { S: keyPk },
           [sk]: { S: keySk },
         },
+        ReturnValues: "ALL_OLD",
       }
 
-      await dynamo("DeleteItem", params)
+      const result = await dynamo("DeleteItem", params)
+      return !!result.Attributes
+    },
+
+    async incr(key: string[], max: number) {
+      const parsed = parseKey(key)
+      const result = await dynamo("UpdateItem", {
+        TableName: tableName,
+        Key: {
+          [pk]: { S: parsed.pk },
+          [sk]: { S: parsed.sk },
+        },
+        UpdateExpression: "ADD #n :one",
+        ConditionExpression:
+          "attribute_exists(#pk) AND (attribute_not_exists(#n) OR #n < :max)",
+        ExpressionAttributeNames: { "#n": "n", "#pk": pk },
+        ExpressionAttributeValues: {
+          ":one": { N: "1" },
+          ":max": { N: String(max) },
+        },
+        ReturnValues: "UPDATED_NEW",
+      })
+      return result ? Number(result.Attributes.n.N) : undefined
+    },
+
+    async count(key: string[], max: number, expiry: Date, step = 1) {
+      const parsed = parseKey(key)
+      const result = await dynamo("UpdateItem", {
+        TableName: tableName,
+        Key: {
+          [pk]: { S: parsed.pk },
+          [sk]: { S: parsed.sk },
+        },
+        UpdateExpression:
+          "ADD #n :step SET #ttl = if_not_exists(#ttl, :expiry)",
+        ConditionExpression: "attribute_not_exists(#n) OR #n < :max",
+        ExpressionAttributeNames: { "#n": "n", "#ttl": ttl },
+        ExpressionAttributeValues: {
+          ":step": { N: String(step) },
+          ":max": { N: String(max) },
+          ":expiry": { N: Math.floor(expiry.getTime() / 1000).toString() },
+        },
+        // ALL_NEW, so the count also comes back when a step of 0 changed nothing
+        ReturnValues: "ALL_NEW",
+      })
+      return result ? Number(result.Attributes?.n?.N ?? 0) : undefined
     },
 
     async *scan(prefix: string[]) {
@@ -163,6 +217,7 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
         const params = {
           TableName: tableName,
           ExclusiveStartKey: lastEvaluatedKey,
+          ConsistentRead: true,
           KeyConditionExpression: prefixSk
             ? `#pk = :pk AND begins_with(#sk, :sk)`
             : `#pk = :pk`,

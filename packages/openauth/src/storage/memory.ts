@@ -51,7 +51,7 @@ export interface MemoryStorageOptions {
 export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
   const store = [] as [
     string,
-    { value: Record<string, any>; expiry?: number },
+    { value: Record<string, any>; expiry?: number; n?: number },
   ][]
 
   if (input?.persist) {
@@ -121,6 +121,32 @@ export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
         store.splice(match.index, 1)
         await save()
       }
+      return match.found
+    },
+    async incr(key: string[], max: number) {
+      const match = search(joinKey(key))
+      const entry = match.found ? store[match.index][1] : undefined
+      if (!entry || (entry.n ?? 0) >= max) return
+      entry.n = (entry.n ?? 0) + 1
+      await save()
+      return entry.n
+    },
+    async count(key: string[], max: number, expiry: Date, step = 1) {
+      const joined = joinKey(key)
+      const match = search(joined)
+      let entry = match.found ? store[match.index][1] : undefined
+      if (entry?.expiry && Date.now() >= entry.expiry) {
+        store.splice(match.index, 1)
+        entry = undefined
+      }
+      if ((entry?.n ?? 0) >= max) return
+      if (!entry) {
+        entry = { value: {}, expiry: expiry.getTime(), n: 0 }
+        store.splice(search(joined).index, 0, [joined, entry])
+      }
+      entry.n = (entry.n ?? 0) + step
+      await save()
+      return entry.n
     },
     async *scan(prefix: string[]) {
       const now = Date.now()
