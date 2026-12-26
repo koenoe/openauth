@@ -6,7 +6,6 @@ import { issuer } from "../src/issuer.js"
 import { Provider } from "../src/provider/provider.js"
 import { MemoryStorage } from "../src/storage/memory.js"
 import { createSubjects } from "../src/subject.js"
-import { lazy } from "../src/util.js"
 
 beforeEach(() => setSystemTime(new Date("2024-01-01T12:00:00Z")))
 afterEach(() => setSystemTime())
@@ -171,15 +170,18 @@ test("extra claims are signed into the access token and can't replace its own", 
   expect(verified.err).toBeUndefined()
 })
 
-test("a promise that failed is tried again", async () => {
-  let calls = 0
-  const value = lazy(async () => {
-    if (calls++ === 0) throw new Error("once")
-    return "ok"
+test("the keys work again after the storage failed once", async () => {
+  const memory = MemoryStorage()
+  let failures = 1
+  const { get } = setup({
+    storage: {
+      ...memory,
+      async *scan(prefix) {
+        if (failures-- > 0) throw new Error("storage is down")
+        yield* memory.scan(prefix)
+      },
+    },
   })
-  expect(value()).rejects.toThrow("once")
-  await Bun.sleep(0)
-  expect(await value()).toBe("ok")
-  await value()
-  expect(calls).toBe(2)
+  expect((await get("/.well-known/jwks.json")).status).not.toBe(200)
+  expect((await get("/.well-known/jwks.json")).status).toBe(200)
 })

@@ -127,9 +127,10 @@ export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
       const match = search(joinKey(key))
       const entry = match.found ? store[match.index][1] : undefined
       if (!entry || (entry.n ?? 0) >= max) return
-      entry.n = (entry.n ?? 0) + 1
+      const n = (entry.n ?? 0) + 1
+      entry.n = n
       await save()
-      return entry.n
+      return n
     },
     async count(key: string[], max: number, expiry: Date, step = 1) {
       const joined = joinKey(key)
@@ -144,9 +145,10 @@ export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
         entry = { value: {}, expiry: expiry.getTime(), n: 0 }
         store.splice(search(joined).index, 0, [joined, entry])
       }
-      entry.n = (entry.n ?? 0) + step
+      const n = (entry.n ?? 0) + step
+      entry.n = n
       await save()
-      return entry.n
+      return n
     },
     async *scan(prefix: string[]) {
       const now = Date.now()
