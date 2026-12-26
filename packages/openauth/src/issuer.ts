@@ -373,6 +373,25 @@ export interface IssuerInput<
    */
   start?(req: Request): Promise<void>
   /**
+   * Called every time a client refreshes its tokens, with the properties the subject signed in with.
+   * What it returns (if anything) replaces them in the new access token and in the next refresh
+   * token. Use it when something about the user can change while they're signed in, like a role.
+   *
+   * ```ts
+   * {
+   *   refresh: async ({ properties }) => {
+   *     const user = await getUser(properties.userID)
+   *     return { ...properties, role: user.role }
+   *   }
+   * }
+   * ```
+   */
+  refresh?(input: {
+    type: string
+    properties: Record<string, unknown>
+    clientID: string
+  }): Promise<Record<string, unknown> | undefined>
+  /**
    * The success callback that's called when the user completes the flow.
    *
    * This is called after the user has been redirected back to your app after the OAuth flow.
@@ -942,6 +961,14 @@ export function issuer<
             },
             400,
           )
+        }
+        if (input.refresh) {
+          const properties = await input.refresh({
+            type: payload.type,
+            properties: payload.properties,
+            clientID: payload.clientID,
+          })
+          if (properties) payload.properties = properties
         }
         const tokens = await generateTokens(c, payload, {
           generateRefreshToken,
