@@ -18,7 +18,7 @@
  * @packageDocumentation
  */
 
-import { createLocalJWKSet, JSONWebKeySet, jwtVerify } from "jose"
+import { createRemoteJWKSet, jwtVerify } from "jose"
 import { WellKnown } from "../client.js"
 import { OauthError } from "../error.js"
 import { Provider } from "./provider.js"
@@ -114,14 +114,14 @@ export function OidcProvider(
     ),
   )
 
+  // Read again after ten minutes, and when a token names a key it doesn't have, so a provider that
+  // changes its keys never breaks sign-in on a server that keeps running
   const jwks = lazy(() =>
-    wk()
-      .then((r) => r.jwks_uri)
-      .then(async (uri) => {
-        const r = await fetch(uri)
-        if (!r.ok) throw new Error(await r.text())
-        return createLocalJWKSet((await r.json()) as JSONWebKeySet)
-      }),
+    wk().then((r) =>
+      createRemoteJWKSet(
+        new URL(r.jwks_uri) as Parameters<typeof createRemoteJWKSet>[0],
+      ),
+    ),
   )
 
   return {
