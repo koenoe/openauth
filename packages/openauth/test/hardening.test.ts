@@ -120,6 +120,23 @@ test("a message from inside never ends up in the address", async () => {
   expect(location).not.toContain("secret-table")
 })
 
+test("a refused sign-in goes back with the state it came with", async () => {
+  const { start, get } = setup({
+    success: async () => {
+      throw new OauthError("access_denied", "Not invited")
+    },
+  } as any)
+  const first = await start("&state=from-the-app")
+  const answer = await get("/dummy/authorize", first.headers.get("set-cookie")!)
+  const back = new URL(answer.headers.get("location")!)
+  expect(back.origin + back.pathname).toBe(APP)
+  expect(Object.fromEntries(back.searchParams)).toEqual({
+    error: "access_denied",
+    error_description: "Not invited",
+    state: "from-the-app",
+  })
+})
+
 test("a changed role is in the next access token, and stays", async () => {
   let role: string | undefined = "new"
   const { signIn, refresh } = setup({

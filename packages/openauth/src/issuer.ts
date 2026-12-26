@@ -1228,6 +1228,8 @@ export function issuer<
     const url = new URL(authorization.redirect_uri)
     url.searchParams.set("error", oauth.error)
     url.searchParams.set("error_description", oauth.description)
+    // So the client knows it's the answer to its own request (RFC 6749 4.1.2.1)
+    if (authorization.state) url.searchParams.set("state", authorization.state)
     return c.redirect(url.toString())
   })
 
