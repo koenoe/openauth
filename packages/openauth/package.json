@@ -1,6 +1,6 @@
 {
   "name": "@openauthjs/openauth",
-  "version": "0.4.3-koenoe.6",
+  "version": "0.4.3-koenoe.7",
   "type": "module",
   "scripts": {
     "build": "bun run script/build.ts",
