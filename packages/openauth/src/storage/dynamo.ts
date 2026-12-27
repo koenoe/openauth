@@ -192,26 +192,41 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
       id: string = crypto.randomUUID(),
     ) {
       const parsed = parseKey(key)
+      if (step === 0) {
+        const result = await dynamo("GetItem", {
+          TableName: tableName,
+          ConsistentRead: true,
+          Key: {
+            [pk]: { S: parsed.pk },
+            [sk]: { S: parsed.sk },
+          },
+          ProjectionExpression: "#n",
+          ExpressionAttributeNames: { "#n": "n" },
+        })
+        if (!result.Item?.n?.N) return 0
+        const n = Number(result.Item.n.N)
+        return n >= max ? undefined : n
+      }
       const result = await dynamo("UpdateItem", {
         TableName: tableName,
         Key: {
           [pk]: { S: parsed.pk },
           [sk]: { S: parsed.sk },
         },
-        UpdateExpression: `ADD #n :step SET #ttl = if_not_exists(#ttl, :expiry)${step ? ", #last = :id" : ""}`,
+        UpdateExpression:
+          "ADD #n :step SET #ttl = if_not_exists(#ttl, :expiry), #last = :id",
         ConditionExpression: "attribute_not_exists(#n) OR #n < :max",
         ExpressionAttributeNames: {
           "#n": "n",
           "#ttl": ttl,
-          ...(step && { "#last": "last" }),
+          "#last": "last",
         },
         ExpressionAttributeValues: {
-          ...(step && { ":id": { S: id } }),
+          ":id": { S: id },
           ":step": { N: String(step) },
           ":max": { N: String(max) },
           ":expiry": { N: Math.floor(expiry.getTime() / 1000).toString() },
         },
-        // ALL_NEW, so the count also comes back when a step of 0 changed nothing
         ReturnValues: "ALL_NEW",
       })
       return result ? Number(result.Attributes?.n?.N ?? 0) : undefined

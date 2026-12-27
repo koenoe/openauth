@@ -145,6 +145,11 @@ export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
       if (entry?.expiry && Date.now() >= entry.expiry) {
         store.splice(match.index, 1)
         entry = undefined
+        if (step === 0) await save()
+      }
+      if (step === 0) {
+        const n = entry?.n ?? 0
+        return entry && n >= max ? undefined : n
       }
       if ((entry?.n ?? 0) >= max) return
       if (!entry) {
@@ -153,7 +158,7 @@ export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
       }
       const n = (entry.n ?? 0) + step
       entry.n = n
-      if (step) entry.last = id
+      entry.last = id
       await save()
       return n
     },

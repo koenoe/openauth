@@ -89,6 +89,7 @@ describe.each(adapters)("%s", (_name, open) => {
   test("a step of zero reads the counter and says when it's full", async () => {
     const k = key("f", "peek")
     expect(await Storage.count(storage, k, 2, 60, 0)).toBe(0)
+    expect(await Storage.remove(storage, k)).toBe(false)
     await Storage.count(storage, k, 2, 60)
     expect(await Storage.count(storage, k, 2, 60, 0)).toBe(1)
     await Storage.count(storage, k, 2, 60)
