@@ -51,7 +51,7 @@ export interface MemoryStorageOptions {
 export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
   const store = [] as [
     string,
-    { value: Record<string, any>; expiry?: number; n?: number },
+    { value: Record<string, any>; expiry?: number; n?: number; last?: string },
   ][]
 
   if (input?.persist) {
@@ -132,7 +132,13 @@ export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
       await save()
       return n
     },
-    async count(key: string[], max: number, expiry: Date, step = 1) {
+    async count(
+      key: string[],
+      max: number,
+      expiry: Date,
+      step = 1,
+      id: string = crypto.randomUUID(),
+    ) {
       const joined = joinKey(key)
       const match = search(joined)
       let entry = match.found ? store[match.index][1] : undefined
@@ -147,8 +153,17 @@ export function MemoryStorage(input?: MemoryStorageOptions): StorageAdapter {
       }
       const n = (entry.n ?? 0) + step
       entry.n = n
+      if (step) entry.last = id
       await save()
       return n
+    },
+    async uncount(key: string[], id: string) {
+      const match = search(joinKey(key))
+      const entry = match.found ? store[match.index][1] : undefined
+      if (!entry?.n || entry.last !== id) return
+      entry.n -= 1
+      delete entry.last
+      await save()
     },
     async *scan(prefix: string[]) {
       const now = Date.now()

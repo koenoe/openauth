@@ -187,7 +187,7 @@ export type CodeProviderError =
 // count the sends. The other limits are counters of their own, one item per window:
 // - tries per claim per UTC day, for one source and for all of them. Five tries per code and five
 //   codes a quarter of an hour would still allow thousands of guesses a day. Counted per source, a
-//   stranger's wrong codes don't lock out the owner on another network
+//   stranger's wrong codes don't lock out the owner on another network. A right code isn't counted
 // - sends per source, per hour and per UTC day
 // - sends per UTC day in all (`dailySends`), so nobody can have us mail any number of addresses
 const CODE_TTL = 60 * 10
@@ -375,8 +375,17 @@ export function CodeProvider<
           if (attempts === undefined) return fail("code_expired")
           // At either limit even the right code is refused, and signing in never resets them
           let spent = false
-          for (const [key, max] of triesCaps(id, config.source?.(c.req.raw))) {
-            const tries = await Storage.count(storage, key, max, DAY)
+          const caps = triesCaps(id, config.source?.(c.req.raw))
+          const thisTry = crypto.randomUUID()
+          for (const [key, max] of caps) {
+            const tries = await Storage.count(
+              storage,
+              key,
+              max,
+              DAY,
+              1,
+              thisTry,
+            )
             if (tries === undefined) return locked()
             spent ||= tries >= max
           }
@@ -390,6 +399,10 @@ export function CodeProvider<
               attempts >= MAX_ATTEMPTS ? "code_expired" : "invalid_code",
             )
           }
+          // A try is counted before the code is compared, so guesses at the same moment can't pass the limits.
+          // A right code was no guess and takes its own try back. When somebody else tried at the same
+          // moment, it stays counted
+          for (const [key] of caps) await Storage.uncount(storage, key, thisTry)
 
           // Only the request that deletes the code signs in
           if ((await Storage.remove(storage, key)) === false)

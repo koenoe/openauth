@@ -59,7 +59,16 @@ function setup(config: Partial<CodeProviderConfig> = {}) {
         const [name, ...value] = cookie.split(";")[0].split("=")
         cookies.set(name, value.join("="))
       }
-      if (response.status === 302) return { signedIn: true as const }
+      if (response.status === 302) {
+        const to = new URL(
+          response.headers.get("location")!,
+          "https://auth.example.com",
+        )
+        // Back in the app with an error is a redirect too
+        if (to.origin === "https://app.example.com")
+          expect(to.searchParams.get("code")).toBeTruthy()
+        return { signedIn: true as const }
+      }
       return (await response.json()) as {
         signedIn?: undefined
         state: CodeProviderState
@@ -202,6 +211,87 @@ describe("limits", () => {
     await owner.open()
     await owner.ask()
     expect((await owner.type(sent.at(-1)!)).signedIn).toBe(true)
+  })
+
+  // One more than ten from one network, and one more than thirty from all
+  test.each([
+    [11, 1],
+    [31, 4],
+  ])(
+    "%i sign-ins a day from %i networks are no wrong codes",
+    async (times, networks) => {
+      const { sent, browser } = setup({
+        source: networks > 1 ? source : undefined,
+      })
+      for (let i = 1; i <= times; i++) {
+        const b = browser({ "x-network": String(i % networks) })
+        await b.open()
+        expect([i, (await b.ask()).error]).toEqual([i, undefined])
+        expect([i, (await b.type(sent.at(-1)!)).signedIn]).toEqual([i, true])
+      }
+    },
+  )
+
+  test("a right code only takes its own try back, also at the limit", async () => {
+    const { sent, browser } = setup({ source })
+    const b = browser({ "x-network": "one" })
+    await b.open()
+    for (let i = 0; i < 9; i++) {
+      if (i % 4 === 0) expect((await b.ask()).error).toBeUndefined()
+      expect((await b.type(wrong(sent.at(-1)!))).error?.type).toBe(
+        "invalid_code",
+      )
+    }
+    // The tenth try of the day is a right one, and the nine wrong ones stay
+    expect((await b.type(sent.at(-1)!)).signedIn).toBe(true)
+    const other = browser({ "x-network": "one" })
+    await other.open()
+    expect((await other.ask()).error).toBeUndefined()
+    const code = sent.at(-1)!
+    await b.open()
+    expect((await b.ask()).error).toBeUndefined()
+    expect((await b.type(wrong(sent.at(-1)!))).error?.type).toBe(
+      "too_many_tries",
+    )
+    // From here a right code is refused too
+    expect((await other.type(code)).error?.type).toBe("too_many_tries")
+    expect((await b.ask()).error?.type).toBe("too_many_tries")
+  })
+
+  test("guesses at the same moment stop at the limit, also while the owner signs in", async () => {
+    const { sent, browser } = setup({ source })
+    const visit = async (network: string) => {
+      const b = browser({ "x-network": network })
+      await b.open()
+      expect((await b.ask()).error).toBeUndefined()
+      return { ...b, code: sent.at(-1)! }
+    }
+    let compared = 0
+    // A quarter of an hour each, because that's how long five codes last
+    for (let round = 0; round < 12; round++) {
+      minutes(round * 16)
+      const network = String(round % 4)
+      const guessers = []
+      for (let i = 0; i < 3; i++) {
+        const b = browser({ "x-network": network })
+        await b.open()
+        if (!(await b.ask()).error) guessers.push({ b, code: sent.at(-1)! })
+      }
+      const mine = await visit("home").catch(() => undefined)
+      const answers = await Promise.all([
+        ...guessers.flatMap(({ b, code }) =>
+          Array.from({ length: 5 }, () => b.type(wrong(code))),
+        ),
+        ...(mine ? [mine.type(mine.code)] : []),
+      ])
+      // Only these two say something about the code itself
+      compared += answers.filter(
+        ({ error }) =>
+          error?.type === "invalid_code" || error?.type === "code_expired",
+      ).length
+    }
+    expect(compared).toBeGreaterThan(20)
+    expect(compared).toBeLessThanOrEqual(30)
   })
 })
 

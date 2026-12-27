@@ -98,7 +98,7 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
     })
 
     if (!response.ok) {
-      // A condition that isn't met is an expected outcome of incr and count
+      // A condition that isn't met is an expected outcome of the counters
       const error = (await response.json().catch(() => undefined)) as
         | { __type?: string }
         | undefined
@@ -184,7 +184,13 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
       return result ? Number(result.Attributes.n.N) : undefined
     },
 
-    async count(key: string[], max: number, expiry: Date, step = 1) {
+    async count(
+      key: string[],
+      max: number,
+      expiry: Date,
+      step = 1,
+      id: string = crypto.randomUUID(),
+    ) {
       const parsed = parseKey(key)
       const result = await dynamo("UpdateItem", {
         TableName: tableName,
@@ -192,11 +198,15 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
           [pk]: { S: parsed.pk },
           [sk]: { S: parsed.sk },
         },
-        UpdateExpression:
-          "ADD #n :step SET #ttl = if_not_exists(#ttl, :expiry)",
+        UpdateExpression: `ADD #n :step SET #ttl = if_not_exists(#ttl, :expiry)${step ? ", #last = :id" : ""}`,
         ConditionExpression: "attribute_not_exists(#n) OR #n < :max",
-        ExpressionAttributeNames: { "#n": "n", "#ttl": ttl },
+        ExpressionAttributeNames: {
+          "#n": "n",
+          "#ttl": ttl,
+          ...(step && { "#last": "last" }),
+        },
         ExpressionAttributeValues: {
+          ...(step && { ":id": { S: id } }),
           ":step": { N: String(step) },
           ":max": { N: String(max) },
           ":expiry": { N: Math.floor(expiry.getTime() / 1000).toString() },
@@ -205,6 +215,21 @@ export function DynamoStorage(options: DynamoStorageOptions): StorageAdapter {
         ReturnValues: "ALL_NEW",
       })
       return result ? Number(result.Attributes?.n?.N ?? 0) : undefined
+    },
+
+    async uncount(key: string[], id: string) {
+      const parsed = parseKey(key)
+      await dynamo("UpdateItem", {
+        TableName: tableName,
+        Key: {
+          [pk]: { S: parsed.pk },
+          [sk]: { S: parsed.sk },
+        },
+        UpdateExpression: "ADD #n :less REMOVE #last",
+        ConditionExpression: "#last = :id",
+        ExpressionAttributeNames: { "#n": "n", "#last": "last" },
+        ExpressionAttributeValues: { ":id": { S: id }, ":less": { N: "-1" } },
+      })
     },
 
     async *scan(prefix: string[]) {

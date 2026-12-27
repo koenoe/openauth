@@ -94,4 +94,34 @@ describe.each(adapters)("%s", (_name, open) => {
     await Storage.count(storage, k, 2, 60)
     expect(await Storage.count(storage, k, 2, 60, 0)).toBeUndefined()
   })
+
+  test("one that was counted can be taken back once, and never another", async () => {
+    const k = key("f", "back")
+    const now = () => Storage.count(storage, k, 9, 60, 0)
+    await Storage.count(storage, k, 9, 60)
+    await Storage.count(storage, k, 9, 60, 1, "a")
+    expect(await now()).toBe(2)
+    await many(5, () => Storage.uncount(storage, k, "a"))
+    expect(await now()).toBe(1)
+    // Back at the same number, but now it's of somebody else
+    await Storage.count(storage, k, 9, 60, 1, "b")
+    await Storage.uncount(storage, k, "a")
+    expect(await now()).toBe(2)
+    // Something was counted after it
+    await Storage.count(storage, k, 9, 60)
+    await Storage.uncount(storage, k, "b")
+    expect(await now()).toBe(3)
+  })
+
+  test("the last one before the limit can be taken back too, and nothing gets below zero", async () => {
+    const k = key("f", "full")
+    await Storage.count(storage, k, 1, 60, 1, "a")
+    expect(await Storage.count(storage, k, 1, 60, 1, "b")).toBeUndefined()
+    await Storage.uncount(storage, k, "b")
+    await many(2, () => Storage.uncount(storage, k, "a"))
+    expect(await Storage.count(storage, k, 1, 60, 0)).toBe(0)
+    const never = key("f", "never")
+    await Storage.uncount(storage, never, "a")
+    expect(await Storage.count(storage, never, 1, 60, 0)).toBe(0)
+  })
 })

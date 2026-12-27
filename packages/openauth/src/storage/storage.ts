@@ -15,14 +15,20 @@ export interface StorageAdapter {
   /**
    * Adds `step` to a counter while it's below `max`, creating it with its expiry when it's missing.
    * Returns the new count, or undefined (nothing written) at the limit. Atomic. An item made here
-   * only holds the count: keep it out of anything `get` or `scan` reads.
+   * only holds the count: keep it out of anything `get` or `scan` reads. The `id` is for `uncount`.
    */
   count?(
     key: string[],
     max: number,
     expiry: Date,
     step?: number,
+    id?: string,
   ): Promise<number | undefined>
+  /**
+   * Takes back the one that was counted with this `id`, as long as nothing was counted after it.
+   * Otherwise nothing changes, so asking again never takes off another. Atomic.
+   */
+  uncount?(key: string[], id: string): Promise<void>
 }
 
 const SEPERATOR = String.fromCharCode(0x1f)
@@ -80,6 +86,7 @@ export namespace Storage {
     max: number,
     ttl: number,
     step?: number,
+    id?: string,
   ) {
     if (!adapter.count) throw new Error(NO_COUNTERS)
     return adapter.count(
@@ -87,6 +94,13 @@ export namespace Storage {
       max,
       new Date(Date.now() + ttl * 1000),
       step,
+      id,
     )
+  }
+
+  /** See `StorageAdapter.uncount`. */
+  export function uncount(adapter: StorageAdapter, key: string[], id: string) {
+    if (!adapter.uncount) throw new Error(NO_COUNTERS)
+    return adapter.uncount(encode(key), id)
   }
 }
