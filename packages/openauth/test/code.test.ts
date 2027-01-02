@@ -128,6 +128,49 @@ test("a code stops working after its time", async () => {
   expect((await b.type(sent[0])).error?.type).toBe("code_expired")
 })
 
+test("somebody else who asked for a code can't tell that the owner signed in", async () => {
+  // Two addresses, and only at the first one the owner gets in. A stranger hears the same at both
+  const visit = async (signsIn: boolean) => {
+    const { sent, browser } = setup()
+    const [owner, stranger] = [browser(), browser()]
+    await owner.open()
+    await owner.ask()
+    const mine = sent.at(-1)!
+    await stranger.open()
+    await stranger.ask()
+    const theirs = sent.at(-1)!
+    const heard = []
+    const hear = async (answer: ReturnType<typeof stranger.type>) =>
+      heard.push((await answer).error?.type)
+    await hear(stranger.type(wrong(theirs)))
+    if (signsIn) expect((await owner.type(mine)).signedIn).toBe(true)
+    // Not even the code that was sent to them works any more
+    const tried = signsIn ? theirs : wrong(theirs)
+    for (let i = 0; i < 5; i++) await hear(stranger.type(tried))
+    for (let i = 0; i < 4; i++) await hear(stranger.resend())
+    minutes(9)
+    await hear(stranger.type(wrong(sent.at(-1)!)))
+    minutes(11)
+    await hear(stranger.type(wrong(sent.at(-1)!)))
+    minutes(16)
+    await hear(stranger.resend())
+    return heard
+  }
+  const told = await visit(true)
+  minutes(0)
+  expect(told).toEqual(await visit(false))
+  expect(told).toEqual([
+    ...Array(4).fill("invalid_code"),
+    "code_expired",
+    "code_expired",
+    ...Array(3).fill(undefined),
+    "rate_limited",
+    "invalid_code",
+    "code_expired",
+    undefined,
+  ])
+})
+
 test("five wrong tries use a code up", async () => {
   const { sent, browser } = setup()
   const b = browser()
@@ -224,6 +267,8 @@ describe("limits", () => {
         source: networks > 1 ? source : undefined,
       })
       for (let i = 1; i <= times; i++) {
+        // A sign-in gives no new codes, so no more than five in a quarter of an hour
+        minutes(i * 4)
         const b = browser({ "x-network": String(i % networks) })
         await b.open()
         expect([i, (await b.ask()).error]).toEqual([i, undefined])
