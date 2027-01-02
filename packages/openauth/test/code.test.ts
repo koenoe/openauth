@@ -25,11 +25,14 @@ beforeEach(() => setSystemTime(NOW))
 afterEach(() => setSystemTime())
 
 /** A sign-in server that keeps the codes it sends, and browsers to visit it with. */
-function setup(config: Partial<CodeProviderConfig> = {}) {
+function setup(
+  config: Partial<CodeProviderConfig> = {},
+  storage = MemoryStorage(),
+) {
   const sent: string[] = []
   const auth = issuer({
     subjects,
-    storage: MemoryStorage(),
+    storage,
     allow: async () => true,
     providers: {
       code: CodeProvider({
@@ -144,9 +147,7 @@ test("somebody else who asked for a code can't tell that the owner signed in", a
       heard.push((await answer).error?.type)
     await hear(stranger.type(wrong(theirs)))
     if (signsIn) expect((await owner.type(mine)).signedIn).toBe(true)
-    // Not even the code that was sent to them works any more
-    const tried = signsIn ? theirs : wrong(theirs)
-    for (let i = 0; i < 5; i++) await hear(stranger.type(tried))
+    for (let i = 0; i < 5; i++) await hear(stranger.type(wrong(theirs)))
     for (let i = 0; i < 4; i++) await hear(stranger.resend())
     minutes(9)
     await hear(stranger.type(wrong(sent.at(-1)!)))
@@ -169,6 +170,40 @@ test("somebody else who asked for a code can't tell that the owner signed in", a
     "code_expired",
     undefined,
   ])
+})
+
+test("whoever has the mail hears that a code is over, and that's no wrong try", async () => {
+  const { sent, browser } = setup()
+  // 32 times, more than the wrong tries that lock an address for a day
+  for (let round = 0; round < 8; round++) {
+    minutes(round * 16)
+    const devices = []
+    for (let i = 0; i < 5; i++) {
+      const b = browser()
+      await b.open()
+      await b.ask()
+      devices.push({ ...b, code: sent.at(-1)! })
+    }
+    const [first, ...others] = devices
+    expect((await first.type(first.code)).signedIn).toBe(true)
+    for (const device of others)
+      expect((await device.type(device.code)).error?.type).toBe("code_expired")
+  }
+})
+
+test("a code that failed to sign in because of the storage still works", async () => {
+  const storage = MemoryStorage()
+  const { sent, browser } = setup({}, storage)
+  const b = browser()
+  await b.open()
+  await b.ask()
+  const { uncount } = storage
+  storage.uncount = async () => {
+    throw new Error("ProvisionedThroughputExceededException")
+  }
+  await b.type(sent[0]).catch(() => undefined)
+  storage.uncount = uncount
+  expect((await b.type(sent[0])).signedIn).toBe(true)
 })
 
 test("five wrong tries use a code up", async () => {
@@ -215,6 +250,25 @@ describe("limits", () => {
     expect(sent.length).toBe(5)
     minutes(16)
     expect((await b.ask()).error).toBeUndefined()
+  })
+
+  test("signing in gives no new codes: the sixth has to wait, for the owner too", async () => {
+    const { sent, browser } = setup()
+    for (let i = 0; i < 5; i++) {
+      minutes(i * 2)
+      const b = browser()
+      await b.open()
+      await b.ask()
+      expect((await b.type(sent.at(-1)!)).signedIn).toBe(true)
+    }
+    const b = browser()
+    await b.open()
+    minutes(14.9)
+    expect((await b.ask()).error?.type).toBe("rate_limited")
+    expect(sent.length).toBe(5)
+    minutes(15)
+    expect((await b.ask()).error).toBeUndefined()
+    expect((await b.type(sent.at(-1)!)).signedIn).toBe(true)
   })
 
   test("ten codes an hour from one network, whatever the address", async () => {

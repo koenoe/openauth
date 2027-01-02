@@ -152,9 +152,9 @@ export type CodeProviderState =
  *
  * | Error | Description |
  * | ----- | ----------- |
- * | `invalid_code` | The code is invalid, or from before the last sign-in. |
+ * | `invalid_code` | The code is invalid. |
  * | `invalid_claim` | The _claim_, email or phone number, is invalid. |
- * | `code_expired` | The code expired, or had too many wrong tries. |
+ * | `code_expired` | The code expired, was used, or had too many wrong tries. |
  * | `rate_limited` | Too many codes sent for this claim. |
  * | `send_limited` | Too many codes sent from this source, or today. |
  * | `send_failed` | The code couldn't be sent. |
@@ -183,9 +183,10 @@ export type CodeProviderError =
 // its own nonce, so asking for a new one (on another device, or by a stranger) never stops a code
 // that was already sent.
 //
-// Signing in ends all of the claim's codes. They stay in the storage and answer like any other code to
-// a wrong one, until their time is up. Would they go, then whoever asked for a code for somebody
-// else's address could tell that its owner signed in, and so that the address is known here.
+// Signing in ends all of the claim's codes. They stay in the storage until their time is up, so a wrong
+// code gets the same answer as before. Would they go, then whoever asked for a code for somebody else's
+// address could tell that its owner signed in, and so that the address is known here. Only the right
+// code says that it ended, to somebody who has the mail.
 //
 // An item is kept for the send window and only written after a successful send, so the items also
 // count the sends. The other limits are counters of their own, one item per window:
@@ -394,23 +395,9 @@ export function CodeProvider<
             spent ||= tries >= max
           }
 
-          // Atomic, and only the first to end a code hears true. So one request signs in with it
-          const end = async (nonce: string) =>
-            (await Storage.count(
-              storage,
-              ["oauth:otp-ended", id, nonce],
-              1,
-              sendWindow,
-            )) !== undefined
-
           // A pasted code can have spaces, dashes or words around it
           const compare = fd.get("code")?.toString().replace(/\D/g, "")
-          // Once it ended, the right code is as wrong as any other
-          const isRight =
-            !!compare &&
-            timingSafeCompare(stored.code, compare) &&
-            (await end(state.nonce))
-          if (!isRight) {
+          if (!compare || !timingSafeCompare(stored.code, compare)) {
             if (spent) return locked()
             // The last try was wrong, so say that the code is used up instead of asking again
             return fail(
@@ -422,6 +409,15 @@ export function CodeProvider<
           // moment, it stays counted
           for (const [key] of caps) await Storage.uncount(storage, key, thisTry)
 
+          // Atomic, and only the first to end a code hears true. So one request signs in with it
+          const end = async (nonce: string) =>
+            (await Storage.count(
+              storage,
+              ["oauth:otp-ended", id, nonce],
+              1,
+              sendWindow,
+            )) !== undefined
+          if (!(await end(state.nonce))) return fail("code_expired")
           // The claim's other codes end too
           const sent = await Array.fromAsync(
             Storage.scan(storage, ["oauth:otp", id]),
